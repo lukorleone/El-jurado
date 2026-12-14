@@ -51,7 +51,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
     </div>
 
     <button id="juzgar" type="button">⚖️ Que decida El Jurado</button>
-    <p class="aviso">El resultado es orientativo y busca ayudar a entender ambas posturas. No sustituye asesoramiento profesional.</p>
+    <p class="aviso">El resultado es orientativo y busca ayudar a entender ambas posturas. No sustituye asesoramiento profesional. Evita datos personales: los textos se envían a un servicio de IA.</p>
 
     <div id="resultado" aria-live="polite">
       <div class="veredicto" id="veredicto"></div>
@@ -64,7 +64,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
       <button class="reiniciar" id="reiniciar" type="button">Juzgar otro caso</button>
     </div>
   </section>
-  <div class="pie">El Jurado · Primera versión</div>
+  <div class="pie">El Jurado · Versión 0.3.0</div>
 </main>
 
 <script>
@@ -72,60 +72,25 @@ const a = document.getElementById('versionA');
 const b = document.getElementById('versionB');
 const resultado = document.getElementById('resultado');
 
-function palabras(texto){
-  return texto.toLowerCase().match(/[a-záéíóúüñ0-9]+/g) || [];
-}
-function puntuacion(texto){
-  const p = palabras(texto);
-  const conectores = ['porque','pero','aunque','cuando','entonces','además','también','entiendo','perdón','acuerdo','hablar'];
-  let score = Math.min(p.length,180);
-  conectores.forEach(c => { if(p.includes(c)) score += 5; });
-  if(texto.includes('?')) score += 2;
-  return Math.max(score,1);
-}
 async function juzgar(){
   const ta=a.value.trim(), tb=b.value.trim();
   if(ta.length < 15 || tb.length < 15){
     alert('Escribe un poco más en las dos versiones para que El Jurado pueda valorar el caso.');
     return;
   }
-  // V2: si hay backend de IA configurado, úsalo; si no, conserva el prototipo local.
+  const btn=document.getElementById('juzgar');
+  btn.disabled=true; btn.textContent='Analizando…'; resultado.style.display='none';
   try {
-    const res = await fetch('/api/veredicto', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({personaA:ta,personaB:tb})});
-    if(res.ok){
-      const data=await res.json();
-      document.getElementById('porcentajeA').textContent=data.porcentajeA+'%';
-      document.getElementById('porcentajeB').textContent=data.porcentajeB+'%';
-      document.getElementById('veredicto').textContent='⚖️ '+data.veredicto;
-      document.getElementById('explicacion').textContent=data.explicacion;
-      document.getElementById('consejo').innerHTML='<strong>Consejo del Jurado:</strong> '+data.consejo;
-      resultado.style.display='block'; resultado.scrollIntoView({behavior:'smooth',block:'start'}); return;
-    }
-  } catch(e) {}
-  const sa=puntuacion(ta), sb=puntuacion(tb), total=sa+sb;
-  let pa=Math.round((sa/total)*100);
-  pa=Math.max(35,Math.min(65,pa));
-  const pb=100-pa;
-
-  document.getElementById('porcentajeA').textContent=pa+'%';
-  document.getElementById('porcentajeB').textContent=pb+'%';
-
-  let v,exp;
-  if(Math.abs(pa-pb)<=4){
-    v='⚖️ Veredicto: empate';
-    exp='Las dos posturas tienen argumentos comparables. El Jurado considera que aquí importa menos buscar un ganador y más aclarar qué esperaba cada persona y qué se comunicó realmente.';
-  } else if(pa>pb){
-    v='⚖️ El Jurado se inclina por Persona A';
-    exp='La versión de Persona A presenta algo más de contexto y razonamiento según este análisis inicial. Eso no significa que Persona B esté equivocada en todo: su punto de vista también debe tenerse en cuenta.';
-  } else {
-    v='⚖️ El Jurado se inclina por Persona B';
-    exp='La versión de Persona B presenta algo más de contexto y razonamiento según este análisis inicial. Eso no significa que Persona A esté equivocada en todo: su punto de vista también debe tenerse en cuenta.';
-  }
-  document.getElementById('veredicto').textContent=v;
-  document.getElementById('explicacion').textContent=exp;
-  document.getElementById('consejo').innerHTML='<strong>Consejo del Jurado:</strong> intentad separar los hechos de las interpretaciones y acordar una solución concreta que ambos podáis cumplir.';
-  resultado.style.display='block';
-  resultado.scrollIntoView({behavior:'smooth',block:'start'});
+    const res=await fetch('/api/veredicto',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({personaA:ta,personaB:tb}),signal:AbortSignal.timeout(60000)});
+    if(!res.ok) throw Error('No disponible');
+    const d=await res.json();
+    if(!Number.isInteger(d.porcentajeA)||!Number.isInteger(d.porcentajeB)||d.porcentajeA<0||d.porcentajeB<0||d.porcentajeA+d.porcentajeB!==100||!['veredicto','explicacion','consejo'].every(k=>typeof d[k]==='string')) throw Error('Respuesta inválida');
+    for(const k of ['veredicto','explicacion','consejo']) document.getElementById(k).textContent=d[k];
+    for(const k of ['porcentajeA','porcentajeB']) document.getElementById(k).textContent=d[k]+'%';
+    document.querySelector('.porcentajes').style.display=d.riesgo?'none':'flex';
+    resultado.style.display='block'; resultado.scrollIntoView({behavior:'smooth'});
+  } catch(e) { alert('No se ha generado ningún veredicto. Inténtalo más tarde.'); }
+  finally { btn.disabled=false; btn.textContent='⚖️ Que decida El Jurado'; }
 }
 document.getElementById('juzgar').addEventListener('click',juzgar);
 document.getElementById('reiniciar').addEventListener('click',()=>{
