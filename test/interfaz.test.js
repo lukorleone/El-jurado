@@ -55,3 +55,55 @@ test('interfaz: no consulta si falta código',async()=>{
   assert.equal(called,false);
   assert.match(get('estado').textContent,/Introduce el código/);
 });
+test('interfaz: editar una versión borra el resultado anterior',async()=>{
+  const {get,click}=ui(async()=>({ok:true,json:async()=>verdict}));
+  await click();
+  get('versionA').value='Una versión distinta del desacuerdo';
+  get('versionA').callback();
+  assert.equal(get('resultado').style.display,'none');
+  assert.equal(get('veredicto').textContent,'');
+  assert.equal(get('explicacion').textContent,'');
+});
+test('interfaz: bloquea modificaciones y peticiones simultáneas durante el análisis',async()=>{
+  let resolve;
+  let calls=0;
+  const {get,click}=ui(()=>{calls++;return new Promise(r=>{resolve=r;});});
+  const pending=click();
+  assert.equal(get('versionA').disabled,true);
+  assert.equal(get('versionB').disabled,true);
+  assert.equal(get('codigo').disabled,true);
+  await click();
+  assert.equal(calls,1);
+  resolve({ok:true,json:async()=>verdict});
+  await pending;
+  assert.equal(get('versionA').disabled,false);
+  assert.equal(get('versionB').disabled,false);
+  assert.equal(get('codigo').disabled,false);
+});
+test('interfaz: la validación fallida borra el resultado sin volver a consultar',async()=>{
+  let calls=0;
+  const {get,click}=ui(async()=>{calls++;return {ok:true,json:async()=>verdict};});
+  await click();
+  get('versionB').value='corta';
+  await click();
+  assert.equal(calls,1);
+  assert.equal(get('resultado').style.display,'none');
+  assert.match(get('estado').textContent,/15 y 2000/);
+});
+test('interfaz: reiniciar borra los relatos y textos del resultado',async()=>{
+  const {get,click}=ui(async()=>({ok:true,json:async()=>verdict}));
+  await click();
+  get('reiniciar').callback();
+  assert.equal(get('versionA').value,'');
+  assert.equal(get('versionB').value,'');
+  assert.equal(get('resultado').style.display,'none');
+  assert.equal(get('consejo').textContent,'');
+});
+test('interfaz: informa del límite de consultas y permite reintentar',async()=>{
+  const {get,click}=ui(async()=>({ok:false,status:429}));
+  await click();
+  assert.match(get('estado').textContent,/Demasiadas consultas/);
+  assert.equal(get('resultado').style.display,'none');
+  assert.equal(get('versionA').disabled,false);
+  assert.equal(get('juzgar').disabled,false);
+});

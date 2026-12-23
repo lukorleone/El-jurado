@@ -80,23 +80,45 @@ const a = document.getElementById('versionA');
 const b = document.getElementById('versionB');
 const resultado = document.getElementById('resultado');
 const codigo = document.getElementById('codigo');
+const aviso = document.getElementById('estado');
+const boton = document.getElementById('juzgar');
+
+function limpiarResultado(){
+  resultado.style.display='none';
+  for(const id of ['veredicto','porcentajeA','porcentajeB','explicacion','consejo']){
+    document.getElementById(id).textContent='';
+  }
+}
+
+for(const campo of [a,b,codigo]){
+  campo.addEventListener('input',()=>{
+    limpiarResultado();
+    if(!boton.disabled) aviso.textContent='';
+  });
+}
 
 async function juzgar(){
   const ta=a.value.trim(), tb=b.value.trim();
-  const boton=document.getElementById('juzgar');
   if(boton.disabled) return;
-  if(ta.length<15 || tb.length<15){ alert('Escribe al menos 15 caracteres en cada versión.'); return; }
-  if(!codigo.value){ document.getElementById('estado').textContent='Introduce el código de acceso de la beta.'; codigo.focus(); return; }
-  boton.disabled=true; boton.textContent='⚖️ Analizando…'; resultado.style.display='none';
-  const aviso=document.getElementById('estado');
+  limpiarResultado();
+  if(ta.length<15 || tb.length<15 || ta.length>2000 || tb.length>2000){
+    aviso.textContent='Escribe entre 15 y 2000 caracteres en cada versión.';
+    (ta.length<15 || ta.length>2000 ? a : b).focus();
+    return;
+  }
+  const token=codigo.value;
+  if(!token){ aviso.textContent='Introduce el código de acceso de la beta.'; codigo.focus(); return; }
+  boton.disabled=true; boton.textContent='⚖️ Analizando…';
+  for(const campo of [a,b,codigo]) campo.disabled=true;
   aviso.textContent='Analizando ambas versiones…';
   try {
-    const res=await fetch('/api/veredicto',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+codigo.value},body:JSON.stringify({personaA:ta,personaB:tb}),signal:AbortSignal.timeout(60000)});
+    const res=await fetch('/api/veredicto',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({personaA:ta,personaB:tb}),signal:AbortSignal.timeout(60000)});
     if(res.status===401){aviso.textContent='El código de acceso no es correcto.';return;}
     if(res.status===503){aviso.textContent='La beta todavía no está configurada. Contacta con el responsable.';return;}
+    if(res.status===429){aviso.textContent='Demasiadas consultas. Espera antes de volver a intentarlo.';return;}
     if(!res.ok) throw new Error('Consulta no disponible');
     const data=await res.json();
-    if(typeof data.riesgo!=='boolean'||!Number.isInteger(data.porcentajeA)||!Number.isInteger(data.porcentajeB)||data.porcentajeA<0||data.porcentajeB<0||data.porcentajeA+data.porcentajeB!==100||!['veredicto','explicacion','consejo'].every(k=>typeof data[k]==='string')) throw new Error('Respuesta inválida');
+    if(!data||typeof data.riesgo!=='boolean'||!Number.isInteger(data.porcentajeA)||!Number.isInteger(data.porcentajeB)||data.porcentajeA<0||data.porcentajeB<0||data.porcentajeA+data.porcentajeB!==100||!['veredicto','explicacion','consejo'].every(k=>typeof data[k]==='string'&&data[k].trim().length>0)) throw new Error('Respuesta inválida');
     document.getElementById('porcentajes').style.display=data.riesgo?'none':'flex';
     document.getElementById('porcentajeA').textContent=data.porcentajeA+'%';
     document.getElementById('porcentajeB').textContent=data.porcentajeB+'%';
@@ -105,11 +127,14 @@ async function juzgar(){
     document.getElementById('consejo').textContent='Consejo del Jurado: '+data.consejo;
     aviso.textContent=''; resultado.style.display='block'; resultado.scrollIntoView({behavior:'smooth',block:'start'});
   } catch(e){ aviso.textContent='No hemos podido analizar el caso. No se ha generado ningún veredicto. Inténtalo más tarde.'; }
-  finally { boton.disabled=false; boton.textContent='⚖️ Que decida El Jurado'; }
+  finally {
+    boton.disabled=false; boton.textContent='⚖️ Que decida El Jurado';
+    for(const campo of [a,b,codigo]) campo.disabled=false;
+  }
 }
-document.getElementById('juzgar').addEventListener('click',juzgar);
+boton.addEventListener('click',juzgar);
 document.getElementById('reiniciar').addEventListener('click',()=>{
-  a.value=''; b.value=''; resultado.style.display='none'; a.focus(); window.scrollTo({top:0,behavior:'smooth'});
+  a.value=''; b.value=''; limpiarResultado(); aviso.textContent=''; a.focus(); window.scrollTo({top:0,behavior:'smooth'});
 });
 </script>
 </body>
