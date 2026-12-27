@@ -44,3 +44,29 @@ test('rechaza respuesta incompleta',async t=>{config(t);mockAI(t,{status:'incomp
 test('rechaza negativa de seguridad de IA',async t=>{config(t);mockAI(t,{status:'completed',output:[{type:'message',content:[{type:'refusal',refusal:'No disponible'}]}]});const r=response();await handler(request(),r);assert.equal(r.code,502);});
 test('maneja fallo del proveedor sin inventar veredicto',async t=>{config(t);mockAI(t,{},429);const r=response();await handler(request(),r);assert.equal(r.code,502);assert.ok(r.body.error);assert.equal(r.body.veredicto,undefined);});
 test('maneja fallo de red sin inventar veredicto',async t=>{config(t);t.mock.method(globalThis,'fetch',async()=>{throw Error('Sin conexión');});const r=response();await handler(request(),r);assert.equal(r.code,502);assert.ok(r.body.error);});
+
+test('429: registra solo el código permitido, sin datos privados',async t=>{
+  config(t);
+  const log = t.mock.method(console,'error',()=>{});
+  t.mock.method(globalThis,'fetch',async()=>({ok:false,status:429,headers:new Headers({'x-request-id':'req_test_123'}),json:async()=>({error:{code:'credit_balance_exhausted',message:'PRIVATE DATA'}})}));
+  const r=response();await handler(request(),r);
+  assert.equal(r.code,502);
+  assert.deepEqual(log.mock.calls[0].arguments,['OpenAI error',429,'credit_balance_exhausted','req_test_123']);
+  assert.deepEqual(r.body,{error:'El servicio de IA no está disponible ahora mismo.'});
+});
+test('429: no registra códigos ni identificadores inesperados',async t=>{
+  config(t);
+  const log = t.mock.method(console,'error',()=>{});
+  t.mock.method(globalThis,'fetch',async()=>({ok:false,status:429,headers:new Headers({'x-request-id':'private input'}),json:async()=>({error:{code:'private input',message:'PRIVATE DATA'}})}));
+  const r=response();await handler(request(),r);
+  assert.equal(r.code,502);
+  assert.deepEqual(log.mock.calls[0].arguments,['OpenAI error',429,'unknown','unavailable']);
+});
+test('429: maneja cuerpos de error no válidos',async t=>{
+  config(t);
+  const log = t.mock.method(console,'error',()=>{});
+  t.mock.method(globalThis,'fetch',async()=>({ok:false,status:429,json:async()=>{throw new Error('PRIVATE DATA');}}));
+  const r=response();await handler(request(),r);
+  assert.equal(r.code,502);
+  assert.deepEqual(log.mock.calls[0].arguments,['OpenAI error',429,'unknown','unavailable']);
+});

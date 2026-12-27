@@ -77,7 +77,25 @@ Marca riesgo=false en los desacuerdos cotidianos sin indicios de peligro.`,
     });
 
     if (!response.ok) {
-      console.error('OpenAI error', response.status);
+      if (response.status === 429) {
+        // Log only a known diagnostic code, never the provider message or user's input.
+        const allowedCodes = new Set([
+          'rate_limit_exceeded', 'slow_down', 'flex_unavailable',
+          'billing_not_active', 'credit_balance_exhausted', 'api_key_spend_limit_exceeded',
+          'project_spend_limit_exceeded', 'organization_spend_limit_exceeded',
+          'organization_usage_limit_exceeded', 'insufficient_quota'
+        ]);
+        let code = 'unknown';
+        try {
+          const payload = await response.json();
+          if (allowedCodes.has(payload?.error?.code)) code = payload.error.code;
+        } catch { /* malformed response; do not log its body */ }
+        const rawId = response.headers?.get?.('x-request-id');
+        const requestId = typeof rawId === 'string' && /^req_[a-zA-Z0-9_-]{1,100}$/.test(rawId) ? rawId : 'unavailable';
+        console.error('OpenAI error', 429, code, requestId);
+      } else {
+        console.error('OpenAI error', response.status);
+      }
       return res.status(502).json({ error: 'El servicio de IA no está disponible ahora mismo.' });
     }
     const data = await response.json();
