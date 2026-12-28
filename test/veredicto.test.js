@@ -28,9 +28,11 @@ function aiReply(value) {
 function config(t, enabled=true) {
   const prior={...process.env};
   delete process.env.OPENAI_MODEL;
+  delete process.env.JURADO_AI_PROVIDER;
+  delete process.env.GROQ_API_KEY;
   if(enabled){process.env.OPENAI_API_KEY='fake-key';process.env.JURADO_BETA_CODE=code;}
   else {delete process.env.OPENAI_API_KEY;delete process.env.JURADO_BETA_CODE;}
-  t.after(()=>{for(const k of ['OPENAI_API_KEY','JURADO_BETA_CODE','OPENAI_MODEL']){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}});
+  t.after(()=>{for(const k of ['OPENAI_API_KEY','JURADO_BETA_CODE','OPENAI_MODEL','JURADO_AI_PROVIDER','GROQ_API_KEY']){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}});
 }
 test('rechaza métodos distintos de POST sin consultar IA',async()=>{const r=response();await handler({method:'GET'},r);assert.equal(r.code,405);assert.equal(r.headers.Allow,'POST');assert.equal(r.headers['Cache-Control'],'no-store');});
 test('rechaza entradas inválidas',async()=>{for(const body of [{},{personaA:123,personaB:validBody.personaB},{personaA:'corta',personaB:validBody.personaB},{personaA:'x'.repeat(2001),personaB:validBody.personaB}]){const r=response();await handler(request(body),r);assert.equal(r.code,400);}});
@@ -69,4 +71,58 @@ test('429: maneja cuerpos de error no válidos',async t=>{
   const r=response();await handler(request(),r);
   assert.equal(r.code,502);
   assert.deepEqual(log.mock.calls[0].arguments,['OpenAI error',429,'unknown','unavailable']);
+});
+
+function configGroq(t, key=true) {
+  config(t);
+  process.env.JURADO_AI_PROVIDER='groq';
+  if(key) process.env.GROQ_API_KEY='fake-groq-key';
+}
+const groqReply=(value,reason='stop')=>({choices:[{finish_reason:reason,message:{content:JSON.stringify(value)}}]});
+function mockGroq(t,reply,status=200) {
+  const mock=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(options.headers.Authorization,'Bearer fake-groq-key');
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,'openai/gpt-oss-20b');
+    assert.equal(body.max_completion_tokens,2500);
+    assert.equal(body.response_format.json_schema.strict,true);
+    assert.equal(body.messages[0].role,'system');
+    assert.deepEqual(JSON.parse(body.messages[1].content),validBody);
+    return {ok:status===200,status,json:async()=>reply};
+  });
+  return mock;
+}
+test('Groq: usa el modelo gratuito previsto y no requiere clave OpenAI',async t=>{
+  configGroq(t);delete process.env.OPENAI_API_KEY;
+  const mock=mockGroq(t,groqReply(verdict));const r=response();await handler(request(),r);
+  assert.equal(mock.mock.callCount(),1);assert.equal(r.code,200);assert.deepEqual(r.body,verdict);
+});
+test('Groq: sin clave no consulta OpenAI ni otro proveedor',async t=>{
+  configGroq(t,false);const fetch=t.mock.method(globalThis,'fetch',()=>{throw Error('No debe consultar');});
+  const r=response();await handler(request(),r);assert.equal(r.code,503);assert.equal(fetch.mock.callCount(),0);
+});
+test('Groq: código de invitación incorrecto no consulta IA',async t=>{
+  configGroq(t);const fetch=t.mock.method(globalThis,'fetch',()=>{throw Error('No debe consultar');});
+  const r=response();await handler(request(validBody,'incorrecto'),r);assert.equal(r.code,401);assert.equal(fetch.mock.callCount(),0);
+});
+test('Groq: cuota agotada no reintenta ni consulta OpenAI',async t=>{
+  configGroq(t);const mock=mockGroq(t,{},429);
+  const r=response();await handler(request(),r);assert.equal(r.code,429);assert.equal(mock.mock.callCount(),1);
+  assert.equal(r.body.veredicto,undefined);
+});
+test('Groq: riesgo conserva la protección de la aplicación',async t=>{
+  configGroq(t);mockGroq(t,groqReply({...verdict,riesgo:true,veredicto:'Persona A gana',consejo:'Confrontar'}));
+  const r=response();await handler(request(),r);assert.equal(r.code,200);
+  assert.equal(r.body.veredicto,'Lo primero es la seguridad');assert.equal(r.body.porcentajeA,50);assert.equal(r.body.porcentajeB,50);
+});
+test('Groq: respuesta inválida, incompleta o rechazada nunca inventa veredicto',async t=>{
+  configGroq(t);const replies=[groqReply({...verdict,porcentajeB:20}),groqReply(verdict,'length'),{choices:[{finish_reason:'stop',message:{refusal:'no'}}]}, {choices:[{finish_reason:'stop',message:{content:'not JSON'}}]}];
+  const mock=t.mock.method(globalThis,'fetch',async()=>({ok:true,status:200,json:async()=>replies.shift()}));
+  for(let i=0;i<4;i++){const r=response();await handler(request(),r);assert.equal(r.code,502);assert.equal(r.body.veredicto,undefined);}
+  assert.equal(mock.mock.callCount(),4);
+});
+test('Proveedor desconocido no realiza peticiones',async t=>{
+  config(t);process.env.JURADO_AI_PROVIDER='otro';const fetch=t.mock.method(globalThis,'fetch',()=>{throw Error('No debe consultar');});
+  const r=response();await handler(request(),r);assert.equal(r.code,503);assert.equal(fetch.mock.callCount(),0);
 });
