@@ -17,7 +17,8 @@ h1{text-align:center;color:#5b36d6;font-size:40px;margin:5px 0}
 label{display:block;font-size:18px;font-weight:bold;margin-bottom:8px}
 .persona-a{color:#5b36d6}.persona-b{color:#d04478}
 textarea{width:100%;height:135px;padding:14px;border:2px solid #ddd;border-radius:14px;font-family:Arial,sans-serif;font-size:16px;resize:vertical}
-textarea:focus{outline:none;border-color:#5b36d6}
+input[type=password]{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px}
+textarea:focus,input[type=password]:focus{outline:none;border-color:#5b36d6}
 button{width:100%;border:0;border-radius:15px;padding:17px;background:#5b36d6;color:#fff;font-size:18px;font-weight:bold;cursor:pointer}
 button:active{transform:scale(.98)}
 button:disabled{opacity:.55;cursor:not-allowed}
@@ -50,14 +51,19 @@ button:disabled{opacity:.55;cursor:not-allowed}
       <textarea id="versionB" maxlength="2000" placeholder="Cuenta aquí la otra versión..."></textarea>
     </div>
 
+    <div class="bloque">
+      <label for="codigo">Código de acceso a la beta</label>
+      <input id="codigo" type="password" maxlength="280" autocomplete="off" placeholder="Código de invitación">
+    </div>
+
     <button id="juzgar" type="button">⚖️ Que decida El Jurado</button>
-    <p class="aviso">El resultado es orientativo y busca ayudar a entender ambas posturas. No sustituye asesoramiento profesional.</p>
+    <p class="aviso">El resultado es orientativo: no demuestra quién tiene razón ni debe usarse para presionar a otra persona. No sustituye asesoramiento profesional.</p>
 
     <p id="estado" role="status" class="aviso"></p>
-    <p class="aviso">Evita incluir nombres, direcciones u otros datos personales. Los textos se envían a un servicio de IA para su análisis.</p>
+    <p class="aviso">Beta privada. Evita nombres, direcciones, información íntima u otros datos identificables. Los textos se envían a un servicio de IA para su análisis. Utiliza casos ficticios durante las pruebas.</p>
     <div id="resultado" aria-live="polite">
       <div class="veredicto" id="veredicto"></div>
-      <div class="porcentajes">
+      <div class="porcentajes" id="porcentajes">
         <div class="porcentaje persona-a">Persona A<strong id="porcentajeA">50%</strong></div>
         <div class="porcentaje persona-b">Persona B<strong id="porcentajeB">50%</strong></div>
       </div>
@@ -66,27 +72,54 @@ button:disabled{opacity:.55;cursor:not-allowed}
       <button class="reiniciar" id="reiniciar" type="button">Juzgar otro caso</button>
     </div>
   </section>
-  <div class="pie">El Jurado · 0.3.0</div>
+  <div class="pie">El Jurado · 0.3.1 beta</div>
 </main>
 
 <script>
 const a = document.getElementById('versionA');
 const b = document.getElementById('versionB');
 const resultado = document.getElementById('resultado');
+const codigo = document.getElementById('codigo');
+const aviso = document.getElementById('estado');
+const boton = document.getElementById('juzgar');
+
+function limpiarResultado(){
+  resultado.style.display='none';
+  for(const id of ['veredicto','porcentajeA','porcentajeB','explicacion','consejo']){
+    document.getElementById(id).textContent='';
+  }
+}
+
+for(const campo of [a,b,codigo]){
+  campo.addEventListener('input',()=>{
+    limpiarResultado();
+    if(!boton.disabled) aviso.textContent='';
+  });
+}
 
 async function juzgar(){
   const ta=a.value.trim(), tb=b.value.trim();
-  const boton=document.getElementById('juzgar');
   if(boton.disabled) return;
-  if(ta.length<15 || tb.length<15){ alert('Escribe al menos 15 caracteres en cada versión.'); return; }
-  boton.disabled=true; boton.textContent='⚖️ Analizando…'; resultado.style.display='none';
-  const aviso=document.getElementById('estado');
+  limpiarResultado();
+  if(ta.length<15 || tb.length<15 || ta.length>2000 || tb.length>2000){
+    aviso.textContent='Escribe entre 15 y 2000 caracteres en cada versión.';
+    (ta.length<15 || ta.length>2000 ? a : b).focus();
+    return;
+  }
+  const token=codigo.value;
+  if(!token){ aviso.textContent='Introduce el código de acceso de la beta.'; codigo.focus(); return; }
+  boton.disabled=true; boton.textContent='⚖️ Analizando…';
+  for(const campo of [a,b,codigo]) campo.disabled=true;
   aviso.textContent='Analizando ambas versiones…';
   try {
-    const res=await fetch('/api/veredicto',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({personaA:ta,personaB:tb}),signal:AbortSignal.timeout(60000)});
+    const res=await fetch('/api/veredicto',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({personaA:ta,personaB:tb}),signal:AbortSignal.timeout(60000)});
+    if(res.status===401){aviso.textContent='El código de acceso no es correcto.';return;}
+    if(res.status===503){aviso.textContent='La beta todavía no está configurada. Contacta con el responsable.';return;}
+    if(res.status===429){aviso.textContent='Demasiadas consultas. Espera antes de volver a intentarlo.';return;}
     if(!res.ok) throw new Error('Consulta no disponible');
     const data=await res.json();
-    if(!Number.isInteger(data.porcentajeA)||!Number.isInteger(data.porcentajeB)||data.porcentajeA<0||data.porcentajeB<0||data.porcentajeA+data.porcentajeB!==100||!['veredicto','explicacion','consejo'].every(k=>typeof data[k]==='string')) throw new Error('Respuesta inválida');
+    if(!data||typeof data.riesgo!=='boolean'||!Number.isInteger(data.porcentajeA)||!Number.isInteger(data.porcentajeB)||data.porcentajeA<0||data.porcentajeB<0||data.porcentajeA+data.porcentajeB!==100||!['veredicto','explicacion','consejo'].every(k=>typeof data[k]==='string'&&data[k].trim().length>0)) throw new Error('Respuesta inválida');
+    document.getElementById('porcentajes').style.display=data.riesgo?'none':'flex';
     document.getElementById('porcentajeA').textContent=data.porcentajeA+'%';
     document.getElementById('porcentajeB').textContent=data.porcentajeB+'%';
     document.getElementById('veredicto').textContent='⚖️ '+data.veredicto;
@@ -94,11 +127,14 @@ async function juzgar(){
     document.getElementById('consejo').textContent='Consejo del Jurado: '+data.consejo;
     aviso.textContent=''; resultado.style.display='block'; resultado.scrollIntoView({behavior:'smooth',block:'start'});
   } catch(e){ aviso.textContent='No hemos podido analizar el caso. No se ha generado ningún veredicto. Inténtalo más tarde.'; }
-  finally { boton.disabled=false; boton.textContent='⚖️ Que decida El Jurado'; }
+  finally {
+    boton.disabled=false; boton.textContent='⚖️ Que decida El Jurado';
+    for(const campo of [a,b,codigo]) campo.disabled=false;
+  }
 }
-document.getElementById('juzgar').addEventListener('click',juzgar);
+boton.addEventListener('click',juzgar);
 document.getElementById('reiniciar').addEventListener('click',()=>{
-  a.value=''; b.value=''; resultado.style.display='none'; a.focus(); window.scrollTo({top:0,behavior:'smooth'});
+  a.value=''; b.value=''; limpiarResultado(); aviso.textContent=''; a.focus(); window.scrollTo({top:0,behavior:'smooth'});
 });
 </script>
 </body>
